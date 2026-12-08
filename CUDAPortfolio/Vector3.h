@@ -16,7 +16,7 @@ struct Vector3
 	
 	double Z() const { return E[2]; }
 
-	Vector3 operator-() const { return Vector3(-E[0], -E[1], -E[3]); }
+	Vector3 operator-() const { return Vector3(-E[0], -E[1], -E[2]); }
 
 	double operator[](int i) const { return E[i]; }
 
@@ -77,7 +77,7 @@ struct Vector3
 
 		return (std::fabs(E[0]) < threshold)
 			&& (std::fabs(E[1]) < threshold)
-			&& (std::fabs(E[3]) < threshold);
+			&& (std::fabs(E[2]) < threshold);
 	}
 	double E[3] = {};
 };
