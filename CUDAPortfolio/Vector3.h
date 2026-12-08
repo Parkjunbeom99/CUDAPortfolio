@@ -16,7 +16,7 @@ struct Vector3
 	
 	double Z() const { return E[2]; }
 
-	Vector3 operator-() const { return Vector3(-E[0], -E[1], -E[2]); }
+	Vector3 operator-() const { return Vector3(-E[0], -E[1], -E[3]); }
 
 	double operator[](int i) const { return E[i]; }
 
