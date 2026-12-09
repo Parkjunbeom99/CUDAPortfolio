@@ -24,7 +24,7 @@ inline Vector3 RandomInUnitDisk()
 class Camera
 {
 public:
-	double aspectRadio = 1.0;
+	double aspectRatio = 1.0;
 	int imageWidth = 100;
 	int samplesPerPixel = 10; // random samples for pixel
 	int maxDepth = 10;
@@ -76,7 +76,7 @@ public:
 private :
 	void Initialize()
 	{
-		mImageHeight = static_cast<int>(imageWidth / aspectRadio);
+		mImageHeight = static_cast<int>(imageWidth / aspectRatio);
 		mImageHeight = (mImageHeight < 1) ? 1 : mImageHeight;
 
 		mPixelSamplesScale = 1.0 / static_cast<double>(samplesPerPixel);
