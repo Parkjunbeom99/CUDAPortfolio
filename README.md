@@ -53,3 +53,6 @@ C++ 렌더링 프로젝트입니다.
 - [얌얌코딩 — Ray Tracing 학습 자료](https://www.yamyamcoding.com/2e30b1ff-a61e-801f-b1a9-ea972134da03)
 
 본 프로젝트는 위 자료를 참고한 학습용 구현입니다.
+
+학습 정리
+https://app.notion.com/p/CUDA-3e1961155202803ca1f9ed45c5a92855?source=copy_link
