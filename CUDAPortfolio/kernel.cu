@@ -1,121 +1,112 @@
-﻿
-#include "cuda_runtime.h"
-#include "device_launch_parameters.h"
+﻿#include <cuda_runtime.h>
+#include<device_launch_parameters.h>
 
-#include <stdio.h>
+#include<iostream>
+#include<ctime>
+#include<fstream>
 
-cudaError_t addWithCuda(int *c, const int *a, const int *b, unsigned int size);
+#include"Vector3.h"
+#include"Ray.h"
 
-__global__ void addKernel(int *c, const int *a, const int *b)
+
+
+#define checkCudaErrors(val) checkCuda((val), #val, __FILE__,__LINE__)
+
+void checkCuda(cudaError_t result, char const* const func, const char* const file, int const line)
 {
-    int i = threadIdx.x;
-    c[i] = a[i] + b[i];
+	if (result)
+	{
+		std::cerr << "CUDA error = " << static_cast<unsigned int> (result) << " at " << file << " : " << line << " '" << func << "\n";
+		cudaDeviceReset();
+		exit(99);
+	}
+}
+
+
+__device__ Color RayColor(const Ray& r)
+{
+	Vector3 unitDirection = UnitVector(r.Direction());
+	double t = 0.5 * (unitDirection.Y() + 1.0);
+	return (1.0 - t) * Color(1.0, 1.0, 1.0) + t * Color(0.5, 0.7, 1.0);
+}
+
+__global__ void render(Vector3* framebuffer, int maxX, int maxY,
+	Vector3 lowerLeftCorner, Vector3 horizontal , Vector3 vertical, Vector3 origin )
+{
+	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	int j = threadIdx.y + blockIdx.y * blockDim.y;
+
+	if ((i >= maxX) || (j >= maxY))return;
+
+	int pixelIndex = j * maxX + i;
+	
+	double u = double(i) / double(maxX);
+	double v = double(j) / double(maxY);
+
+	Ray r(origin, lowerLeftCorner + u * horizontal + v * vertical);
+	framebuffer[pixelIndex] = RayColor(r);
 }
 
 int main()
 {
-    const int arraySize = 5;
-    const int a[arraySize] = { 1, 2, 3, 4, 5 };
-    const int b[arraySize] = { 10, 20, 30, 40, 50 };
-    int c[arraySize] = { 0 };
+	int imageWidth = 1440;
+	int imageHeight = 720;
 
-    // Add vectors in parallel.
-    cudaError_t cudaStatus = addWithCuda(c, a, b, arraySize);
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "addWithCuda failed!");
-        return 1;
-    }
+	int blockWidth = 8;
+	int blockHeight = 8;
 
-    printf("{1,2,3,4,5} + {10,20,30,40,50} = {%d,%d,%d,%d,%d}\n",
-        c[0], c[1], c[2], c[3], c[4]);
+	std::cerr << "Rendering a" << imageHeight << "x" << "imageHeight" << " image "
+		<< "in " << blockWidth << "x" << blockHeight << " blocks. \n";
 
-    // cudaDeviceReset must be called before exiting in order for profiling and
-    // tracing tools such as Nsight and Visual Profiler to show complete traces.
-    cudaStatus = cudaDeviceReset();
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "cudaDeviceReset failed!");
-        return 1;
-    }
+	int numPixels = imageWidth * imageHeight;
 
-    return 0;
-}
+	size_t frameBufferSize = numPixels * sizeof(Vector3);
 
-// Helper function for using CUDA to add vectors in parallel.
-cudaError_t addWithCuda(int *c, const int *a, const int *b, unsigned int size)
-{
-    int *dev_a = 0;
-    int *dev_b = 0;
-    int *dev_c = 0;
-    cudaError_t cudaStatus;
+	//GPU에 프레임 버퍼 할당
+	Vector3* frameBuffer;
+	checkCudaErrors(cudaMallocManaged((void**)&frameBuffer, frameBufferSize));
 
-    // Choose which GPU to run on, change this on a multi-GPU system.
-    cudaStatus = cudaSetDevice(0);
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "cudaSetDevice failed!  Do you have a CUDA-capable GPU installed?");
-        goto Error;
-    }
+	clock_t start, stop;
+	start = clock();
 
-    // Allocate GPU buffers for three vectors (two input, one output)    .
-    cudaStatus = cudaMalloc((void**)&dev_c, size * sizeof(int));
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "cudaMalloc failed!");
-        goto Error;
-    }
+	dim3 blocks(imageWidth / blockWidth + 1, imageHeight / blockHeight + 1);
+	dim3 threads(blockWidth, blockHeight);
+	render << <blocks, threads >> > (frameBuffer, imageWidth, imageHeight,
+		Vector3(-2.0,-1.0,-1.0),
+		Vector3(4.0,0.0,0.0),
+		Vector3(0.0,2.0,0.0),
+		Vector3(0.0,0.0,0.0));
+	checkCudaErrors(cudaGetLastError());
+	checkCudaErrors(cudaDeviceSynchronize());
 
-    cudaStatus = cudaMalloc((void**)&dev_a, size * sizeof(int));
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "cudaMalloc failed!");
-        goto Error;
-    }
+	stop = clock();
+	double timerSeconds = ((double)(stop - start)) / CLOCKS_PER_SEC;
+	std::cerr << "took " << timerSeconds << " seconds.\n";
 
-    cudaStatus = cudaMalloc((void**)&dev_b, size * sizeof(int));
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "cudaMalloc failed!");
-        goto Error;
-    }
+	std::ofstream outfile("output.ppm");
+	outfile << "P3\n" << imageWidth << " " << imageHeight << "\n255\n";
 
-    // Copy input vectors from host memory to GPU buffers.
-    cudaStatus = cudaMemcpy(dev_a, a, size * sizeof(int), cudaMemcpyHostToDevice);
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "cudaMemcpy failed!");
-        goto Error;
-    }
+	for (int j = imageHeight - 1; j >= 0; j--)
+	{
+		std::cerr << "\rWriting scanline " << (imageHeight - 1 - j) << " / " << imageHeight << std::flush;
+		for (int i = 0; i < imageWidth; i++)
+		{
+			size_t pixelIndex = j * imageWidth + i;
+			Color col = frameBuffer[pixelIndex];
 
-    cudaStatus = cudaMemcpy(dev_b, b, size * sizeof(int), cudaMemcpyHostToDevice);
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "cudaMemcpy failed!");
-        goto Error;
-    }
+			int ir = int(255.99 * col.X());
+			int ig = int(255.99 * col.Y());
+			int ib = int(255.99 * col.Z());
 
-    // Launch a kernel on the GPU with one thread for each element.
-    addKernel<<<1, size>>>(dev_c, dev_a, dev_b);
+			outfile << ir << " " << ig << " " << ib << "\n";
+		}
 
-    // Check for any errors launching the kernel
-    cudaStatus = cudaGetLastError();
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "addKernel launch failed: %s\n", cudaGetErrorString(cudaStatus));
-        goto Error;
-    }
-    
-    // cudaDeviceSynchronize waits for the kernel to finish, and returns
-    // any errors encountered during the launch.
-    cudaStatus = cudaDeviceSynchronize();
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "cudaDeviceSynchronize returned error code %d after launching addKernel!\n", cudaStatus);
-        goto Error;
-    }
+		
+	}
+	outfile.close();
+	std::cerr << "\nDone. Saved to output.ppm\n";
 
-    // Copy output vector from GPU buffer to host memory.
-    cudaStatus = cudaMemcpy(c, dev_c, size * sizeof(int), cudaMemcpyDeviceToHost);
-    if (cudaStatus != cudaSuccess) {
-        fprintf(stderr, "cudaMemcpy failed!");
-        goto Error;
-    }
+	checkCudaErrors(cudaFree(frameBuffer));
 
-Error:
-    cudaFree(dev_c);
-    cudaFree(dev_a);
-    cudaFree(dev_b);
-    
-    return cudaStatus;
+	return 0;
 }

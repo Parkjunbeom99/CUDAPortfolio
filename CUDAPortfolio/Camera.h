@@ -2,7 +2,7 @@
 
 #include "Hittable.h"
 #include "Material.h"
-
+#include "Color.h"
 
 inline Vector3 RandomInUnitDisk()
 {

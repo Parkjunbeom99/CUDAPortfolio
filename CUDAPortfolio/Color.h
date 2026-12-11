@@ -1,9 +1,11 @@
 #pragma once
 
 #include <iostream>
-#include"Shared.h"
+#include <cmath>
+#include "Interval.h"
+#include "Vector3.h"
 
-using Color = Vec3;
+
 
 inline double LinearToGamma(double linearComponent)
 {

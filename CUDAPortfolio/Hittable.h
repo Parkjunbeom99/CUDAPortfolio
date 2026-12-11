@@ -2,6 +2,8 @@
 
 #include"Shared.h"
 #include "Ray.h"
+#include <memory>
+#include "Interval.h"
 
 
 class Material;

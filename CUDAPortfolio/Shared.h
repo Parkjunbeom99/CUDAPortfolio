@@ -26,8 +26,3 @@ inline double RandomDouble(double minimum, double maximum)
 {
 	return minimum + (maximum - minimum) * RandomDouble();
 }
-
-#include "Color.h"
-#include"Interval.h"
-#include "Ray.h"
-#include "Vector3.h"
