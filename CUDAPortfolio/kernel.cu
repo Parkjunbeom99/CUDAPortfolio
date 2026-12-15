@@ -22,9 +22,26 @@ void checkCuda(cudaError_t result, char const* const func, const char* const fil
 	}
 }
 
+__device__ bool HitSphere(const Vec3& center, double radius, const Ray& r)
+{
+	Vec3 oc = r.Origin() - center;
+
+	double a = Dot(r.Direction(), r.Direction());
+	double b = 2.0 * Dot(oc, r.Direction());
+	double c = Dot(oc, oc) - radius * radius;
+
+	double discriminant = b * b - 4.0 * a * c;
+	return (discriminant > 0.0);
+}
+
 
 __device__ Color RayColor(const Ray& r)
 {
+	if (HitSphere(Vec3(0.0, 0.0, -1.0), 0.5, r))
+	{
+		return Color(1.0, 0.0, 0.0);
+	}
+
 	Vector3 unitDirection = UnitVector(r.Direction());
 	double t = 0.5 * (unitDirection.Y() + 1.0);
 	return (1.0 - t) * Color(1.0, 1.0, 1.0) + t * Color(0.5, 0.7, 1.0);
