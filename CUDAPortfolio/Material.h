@@ -1,62 +1,46 @@
 #pragma once
 
 #include "Hittable.h"
+#include"Ray.h"
+#include<curand_kernel.h>
 
+struct HitRecord;
 
-inline Vec3 RandomUnitVector()
+//cuRand를 이용해 구 내부의 랜덤 점 생성 
+__device__ inline Vector3 RandomInUnitSphere(curandState* localRandState)
 {
-	while (true)
+	Vector3 p;
+	do
 	{
-		const Vec3 point(
-			RandomDouble(-1.0, 1.0),
-			RandomDouble(-1.0, 1.0),
-			RandomDouble(-1.0, 1.0));
+		p = 2.0 * Vector3(curand_uniform(localRandState),
+			curand_uniform(localRandState),
+			curand_uniform(localRandState)) - Vector3(1.0, 1.0, 1.0);
 
-		const double lengthSquared = point.LengthSquared();
-
-		if (lengthSquared > 1e-160 && lengthSquared < 1.0)
-		{
-			return point / std::sqrt(lengthSquared);
-		}
-	}
+	} while (p.LengthSquared() >= 1.0);
+	return p;
 }
 
 class Material
 {
 public :
-	virtual ~Material() = default;
-
-	virtual bool Scatter(const Ray& rayIn, const HitRecord& hitRecord, Color& attenuation, Ray& scattered)const
-	{
-
-		return false;
-	}
-
+	__device__ virtual bool Scatter(const Ray& rayIn, const HitRecord& hitRecord, Color& attenuation, Ray& scattered, curandState* randState)const = 0;
 
 };
 
 class Lambertian : public Material
 {
 public:
-	explicit Lambertian(const Color& albedo)
+	__device__ Lambertian(const Color& albedo)
 		:mAlbedo(albedo)
 	{
 
 	}
 
-	virtual bool Scatter(const Ray& rayIn, const HitRecord& hitRecord, Color& attenuation, Ray& scattered)const override
+	__device__ bool Scatter(const Ray& rayIn, const HitRecord& hitRecord, Color& attenuation, Ray& scattered, curandState* randState)const override
 	{
-		Vec3 scatterDirection = hitRecord.normal + RandomUnitVector();
-
-
-		if (scatterDirection.NearZero())
-		{
-			scatterDirection = hitRecord.normal;
-		}
-
-		scattered = Ray(hitRecord.point, scatterDirection);
+		Vector3 target = hitRecord.p + hitRecord.normal + RandomInUnitSphere(randState);
+		scattered = Ray(hitRecord.p, target - hitRecord.p);
 		attenuation = mAlbedo;
-
 		return true;
 	}
 

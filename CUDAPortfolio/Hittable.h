@@ -4,11 +4,14 @@
 #include "Ray.h"
 #include "Vector3.h"
 
+class Material;
+
 struct HitRecord
 {
 	Point3 p;
 	Vector3 normal;
 	double t;
+	Material* MaterialPtr;
 };
 
 class Hittable

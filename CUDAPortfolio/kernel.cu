@@ -11,6 +11,8 @@
 #include"Hittable.h"
 #include"HittableList.h"
 #include"Sphere.h"
+#include"Material.h"
+#include"Metal.h"
 #include"Camera.h"
 
 
@@ -27,43 +29,36 @@ void checkCuda(cudaError_t result, char const* const func, const char* const fil
 	}
 }
 
-//cuRand를 이용해 구 내부의 랜덤 점 생성 
-__device__ Vector3 RandomInUnitSphere(curandState* localRandState)
-{
-	Vector3 p;
-	do
-	{
-		p = 2.0 * Vector3(curand_uniform(localRandState),
-			curand_uniform(localRandState),
-			curand_uniform(localRandState)) - Vector3(1.0, 1.0, 1.0);
-
-	} while (p.LengthSquared() >= 1.0);
-	return p;
-}
-
 
 //난반사 렌더링 - 재귀대신 LOOP
 
-__device__ Color RayColor(const Ray& r, Hittable** world, curandState* localRandState)
+__device__ Color RayColor(const Ray& r, Hittable** world, curandState* randstate)
 {
 
 	Ray currentRay = r;
 
-	double currentAttenuation = 1.0;
+	Color currentAttenuation (1.0,1.0,1.0);
 
 	for (int i = 0; i < 50; i++)
 	{
 		HitRecord rec;
 		if ((*world)->Hit(currentRay, 0.01, DBL_MAX, rec))
 		{
-			//교차점에서 법선 + 랜덤 방향으로 새 레이 생성 -> 난반사
-			Vector3 target = rec.p + rec.normal + RandomInUnitSphere(localRandState);
-			currentAttenuation *= 0.5;
-			currentRay = Ray(rec.p, target - rec.p);
+			Ray scattered;
+			Color attenuation;
+			if (rec.MaterialPtr->Scatter(currentRay, rec, attenuation, scattered, randstate))
+			{
+				currentAttenuation = currentAttenuation * attenuation;
+				currentRay = scattered;
+			}
+			else
+			{
+				return Color(0.0, 0.0, 0.0);
+			}
 		}
 		else
 		{
-			Vector3 unitDirection = UnitVector(r.Direction());
+			Vector3 unitDirection = UnitVector(currentRay.Direction());
 			double t = 0.5 * (unitDirection.Y() + 1.0);
 			Color c =  (1.0 - t)* Color(1.0, 1.0, 1.0) + t * Color(0.5, 0.7, 1.0);
 
@@ -90,6 +85,7 @@ __global__ void renderInit(int maxX, int maxY, curandState* randState)
 
 //안티앨리어싱 
 //각 픽셀에 numSamples만큼 랜덤 오프셋 적용
+//재질 기반 산란 
 __global__ void render(Vector3* framebuffer, int maxX, int maxY,
 	int numSamples, Camera** camera,
 	Hittable** world, curandState* randState)
@@ -129,9 +125,29 @@ __global__ void createWorld(Hittable** list, Hittable** world, Camera** camera)
 {
 	if (threadIdx.x == 0 && blockIdx.x == 0)
 	{
-		list[0] = new Sphere(Vector3(0.0, 0.0, -1.0), 0.5);
-		list[1] = new Sphere(Vector3(0.0, -100.5, -1.0), 100.0);
-		*world = new HittableList(list, 2);
+		//바닥 Lambertian
+		list[0] = new Sphere(
+			Vector3(0.0, -100.5, -1.0), 100.0,
+			new Lambertian(Color(0.8, 0.8, 0.0))
+		);
+
+		//중앙 난반사 구체
+		list[1] = new Sphere(
+			Vector3(0.0, 0.0, -1.0), 0.5,
+			new Lambertian(Color(0.7, 0.3, 0.03))
+		);
+
+		//왼쪽 : 금속 구체
+		list[2] = new Sphere(
+			Vector3(-1.0, 0.0, -1.0), 0.5,
+			new Metal(Color(0.8, 0.8, 0.8), 0.3)
+		);
+
+		//오른쪽 : 금속
+		list[3] = new Sphere(
+			Vector3(1.0, 0.0, -1.0), 0.5,
+			new Metal(Color(0.8, 0.6, 0.2), 0.0));
+		*world = new HittableList(list, 4);
 		*camera = new Camera();
 	}
 }
@@ -142,6 +158,8 @@ __global__ void freeWorld(Hittable** list, Hittable** world, Camera** camera)
 	{
 		delete list[0];
 		delete list[1];
+		delete list[2];
+		delete list[3];
 
 		delete *world;
 		delete *camera;
@@ -177,7 +195,7 @@ int main()
 
 	//월드 오브젝트 Gpu에 할당
 	Hittable** list;
-	checkCudaErrors(cudaMalloc((void**)&list, 2 * sizeof(Hittable*)));
+	checkCudaErrors(cudaMalloc((void**)&list, 4 * sizeof(Hittable*)));
 	Hittable** world;
 	checkCudaErrors(cudaMalloc((void**)&world, sizeof(Hittable*)));
 	Camera** camera;
