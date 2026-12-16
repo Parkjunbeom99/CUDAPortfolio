@@ -27,20 +27,52 @@ void checkCuda(cudaError_t result, char const* const func, const char* const fil
 	}
 }
 
-
-__device__ Color RayColor(const Ray& r, Hittable** world)
+//cuRand를 이용해 구 내부의 랜덤 점 생성 
+__device__ Vector3 RandomInUnitSphere(curandState* localRandState)
 {
-	HitRecord rec; 
-	if ((*world)->Hit(r, 0.0, DBL_MAX, rec))
+	Vector3 p;
+	do
 	{
-		return 0.5 * Color(rec.normal.X() + 1.0,
-			rec.normal.Y() + 1.0,
-			rec.normal.Z() + 1.0);
+		p = 2.0 * Vector3(curand_uniform(localRandState),
+			curand_uniform(localRandState),
+			curand_uniform(localRandState)) - Vector3(1.0, 1.0, 1.0);
+
+	} while (p.LengthSquared() >= 1.0);
+	return p;
+}
+
+
+//난반사 렌더링 - 재귀대신 LOOP
+
+__device__ Color RayColor(const Ray& r, Hittable** world, curandState* localRandState)
+{
+
+	Ray currentRay = r;
+
+	double currentAttenuation = 1.0;
+
+	for (int i = 0; i < 50; i++)
+	{
+		HitRecord rec;
+		if ((*world)->Hit(currentRay, 0.01, DBL_MAX, rec))
+		{
+			//교차점에서 법선 + 랜덤 방향으로 새 레이 생성 -> 난반사
+			Vector3 target = rec.p + rec.normal + RandomInUnitSphere(localRandState);
+			currentAttenuation *= 0.5;
+			currentRay = Ray(rec.p, target - rec.p);
+		}
+		else
+		{
+			Vector3 unitDirection = UnitVector(r.Direction());
+			double t = 0.5 * (unitDirection.Y() + 1.0);
+			Color c =  (1.0 - t)* Color(1.0, 1.0, 1.0) + t * Color(0.5, 0.7, 1.0);
+
+			return currentAttenuation * c;
+		}
 	}
 
-	Vector3 unitDirection = UnitVector(r.Direction());
-	double t = 0.5 * (unitDirection.Y() + 1.0);
-	return (1.0 - t) * Color(1.0, 1.0, 1.0) + t * Color(0.5, 0.7, 1.0);
+	return Color(0.0, 0.0, 0.0);
+	
 }
 
 //각 픽셀마다 cuRand 난수 생성기를 초기화하는 커널
@@ -77,9 +109,20 @@ __global__ void render(Vector3* framebuffer, int maxX, int maxY,
 		double u = double(i + curand_uniform(&localRandState)) / double(maxX);
 		double v = double(j + curand_uniform(&localRandState)) / double(maxY);
 		Ray r = (*camera)->GetRay(u, v);
-		col += RayColor(r, world);
+		col += RayColor(r, world, &localRandState);
 	}
-	framebuffer[pixelIndex] = col / double(numSamples);
+	
+	//난수 상태를 글로벌 메모리에 저장
+	randState[pixelIndex] = localRandState;
+	col = col / double(numSamples);
+
+	//감마 보정 어두운 영역을 밝게 보정
+	col[0] = sqrt(col[0]);
+	col[1] = sqrt(col[1]);
+	col[2] = sqrt(col[2]);
+
+	framebuffer[pixelIndex] = col;
+
 }
 
 __global__ void createWorld(Hittable** list, Hittable** world, Camera** camera)
@@ -113,6 +156,8 @@ int main()
 
 	int blockWidth = 8;
 	int blockHeight = 8;
+
+	checkCudaErrors(cudaDeviceSetLimit(cudaLimitStackSize, 8192));
 
 	std::cerr << "Rendering a" << imageHeight << "x" << "imageHeight" << " image "
 		<< "in " << blockWidth << "x" << blockHeight << " blocks. \n";
@@ -151,7 +196,7 @@ int main()
 
 
 	//1.Curand 초기화
-	renderInit << <blocks, threads >> > (imageHeight, imageWidth, randState);
+	renderInit << <blocks, threads >> > (imageWidth, imageHeight, randState);
 	checkCudaErrors(cudaGetLastError());
 	checkCudaErrors(cudaDeviceSynchronize());
 
@@ -194,6 +239,7 @@ int main()
 	checkCudaErrors(cudaGetLastError());
 	checkCudaErrors(cudaDeviceSynchronize());
 
+	checkCudaErrors(cudaFree(randState));
 	checkCudaErrors(cudaFree(list));
 	checkCudaErrors(cudaFree(world));
 	checkCudaErrors(cudaFree(camera));
