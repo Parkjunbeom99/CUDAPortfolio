@@ -122,7 +122,7 @@ __global__ void render(Vector3* framebuffer, int maxX, int maxY,
 
 }
 
-__global__ void createWorld(Hittable** list, Hittable** world, Camera** camera)
+__global__ void createWorld(Hittable** list, Hittable** world, Camera** camera, int imageWidth, int imageHeight)
 {
 	if (threadIdx.x == 0 && blockIdx.x == 0)
 	{
@@ -154,7 +154,16 @@ __global__ void createWorld(Hittable** list, Hittable** world, Camera** camera)
 			new Dielectric(1.5));
 
 		*world = new HittableList(list, 4);
-		*camera = new Camera();
+
+		//자유 시점의 카메라
+		*camera = new Camera(
+			Vector3(-2.0,2.0,1.0),
+			Vector3(0.0,1.0,-1.0),
+			Vector3(0.0,1.0,0.0),
+			20.0,
+			double(imageWidth)/
+			double(imageHeight)
+		);
 	}
 }
 
@@ -208,7 +217,7 @@ int main()
 	Camera** camera;
 	checkCudaErrors(cudaMalloc((void**)&camera, sizeof(Camera*)));
 
-	createWorld << <1, 1 >> > (list, world, camera);
+	createWorld << <1, 1 >> > (list, world, camera, imageWidth,imageHeight);
 	checkCudaErrors(cudaGetLastError());
 	checkCudaErrors(cudaDeviceSynchronize());
 
