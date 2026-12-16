@@ -4,12 +4,14 @@
 #include<iostream>
 #include<ctime>
 #include<fstream>
+#include<curand_kernel.h>
 
 #include"Vector3.h"
 #include"Ray.h"
 #include"Hittable.h"
 #include"HittableList.h"
 #include"Sphere.h"
+#include"Camera.h"
 
 
 
@@ -23,18 +25,6 @@ void checkCuda(cudaError_t result, char const* const func, const char* const fil
 		cudaDeviceReset();
 		exit(99);
 	}
-}
-
-__device__ bool HitSphere(const Vec3& center, double radius, const Ray& r)
-{
-	Vec3 oc = r.Origin() - center;
-
-	double a = Dot(r.Direction(), r.Direction());
-	double b = 2.0 * Dot(oc, r.Direction());
-	double c = Dot(oc, oc) - radius * radius;
-
-	double discriminant = b * b - 4.0 * a * c;
-	return (discriminant > 0.0);
 }
 
 
@@ -53,9 +43,8 @@ __device__ Color RayColor(const Ray& r, Hittable** world)
 	return (1.0 - t) * Color(1.0, 1.0, 1.0) + t * Color(0.5, 0.7, 1.0);
 }
 
-__global__ void render(Vector3* framebuffer, int maxX, int maxY,
-	Vector3 lowerLeftCorner, Vector3 horizontal , Vector3 vertical, Vector3 origin ,
-	Hittable** world)
+//각 픽셀마다 cuRand 난수 생성기를 초기화하는 커널
+__global__ void renderInit(int maxX, int maxY, curandState* randState)
 {
 	int i = threadIdx.x + blockIdx.x * blockDim.x;
 	int j = threadIdx.y + blockIdx.y * blockDim.y;
@@ -63,33 +52,56 @@ __global__ void render(Vector3* framebuffer, int maxX, int maxY,
 	if ((i >= maxX) || (j >= maxY))return;
 
 	int pixelIndex = j * maxX + i;
-	
-	double u = double(i) / double(maxX);
-	double v = double(j) / double(maxY);
-
-	Ray r(origin, lowerLeftCorner + u * horizontal + v * vertical);
-	framebuffer[pixelIndex] = RayColor(r, world);
+	curand_init(1984, pixelIndex, 0, &randState[pixelIndex]);
 }
 
-__global__ void createWorld(Hittable** list, Hittable** world)
+
+//안티앨리어싱 
+//각 픽셀에 numSamples만큼 랜덤 오프셋 적용
+__global__ void render(Vector3* framebuffer, int maxX, int maxY,
+	int numSamples, Camera** camera,
+	Hittable** world, curandState* randState)
+{
+	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	int j = threadIdx.y + blockIdx.y * blockDim.y;
+
+	if ((i >= maxX) || (j >= maxY))return;
+
+	int pixelIndex = j * maxX + i;
+
+	curandState localRandState = randState[pixelIndex];
+	Color col(0.0, 0.0, 0.0);
+
+	for (int s = 0; s < numSamples; s++)
+	{
+		double u = double(i + curand_uniform(&localRandState)) / double(maxX);
+		double v = double(j + curand_uniform(&localRandState)) / double(maxY);
+		Ray r = (*camera)->GetRay(u, v);
+		col += RayColor(r, world);
+	}
+	framebuffer[pixelIndex] = col / double(numSamples);
+}
+
+__global__ void createWorld(Hittable** list, Hittable** world, Camera** camera)
 {
 	if (threadIdx.x == 0 && blockIdx.x == 0)
 	{
 		list[0] = new Sphere(Vector3(0.0, 0.0, -1.0), 0.5);
 		list[1] = new Sphere(Vector3(0.0, -100.5, -1.0), 100.0);
 		*world = new HittableList(list, 2);
-
+		*camera = new Camera();
 	}
 }
 
-__global__ void freeWorld(Hittable** list, Hittable** world)
+__global__ void freeWorld(Hittable** list, Hittable** world, Camera** camera)
 {
 	if (threadIdx.x == 0 && blockIdx.x == 0)
 	{
 		delete list[0];
 		delete list[1];
 
-		delete* world;
+		delete *world;
+		delete *camera;
 	}
 }
 
@@ -97,6 +109,7 @@ int main()
 {
 	int imageWidth = 1440;
 	int imageHeight = 720;
+	int numSamples = 100;
 
 	int blockWidth = 8;
 	int blockHeight = 8;
@@ -112,14 +125,20 @@ int main()
 	Vector3* frameBuffer;
 	checkCudaErrors(cudaMallocManaged((void**)&frameBuffer, frameBufferSize));
 
+	//Crand 상태 배열 할당
+	curandState* randState;
+	checkCudaErrors(cudaMalloc((void**)&randState, numPixels * sizeof(curandState)));
+
 
 	//월드 오브젝트 Gpu에 할당
 	Hittable** list;
 	checkCudaErrors(cudaMalloc((void**)&list, 2 * sizeof(Hittable*)));
 	Hittable** world;
 	checkCudaErrors(cudaMalloc((void**)&world, sizeof(Hittable*)));
+	Camera** camera;
+	checkCudaErrors(cudaMalloc((void**)&camera, sizeof(Camera*)));
 
-	createWorld << <1, 1 >> > (list, world);
+	createWorld << <1, 1 >> > (list, world, camera);
 	checkCudaErrors(cudaGetLastError());
 	checkCudaErrors(cudaDeviceSynchronize());
 
@@ -129,12 +148,16 @@ int main()
 
 	dim3 blocks(imageWidth / blockWidth + 1, imageHeight / blockHeight + 1);
 	dim3 threads(blockWidth, blockHeight);
+
+
+	//1.Curand 초기화
+	renderInit << <blocks, threads >> > (imageHeight, imageWidth, randState);
+	checkCudaErrors(cudaGetLastError());
+	checkCudaErrors(cudaDeviceSynchronize());
+
+	//2 . 안티 앨리어싱 render
 	render << <blocks, threads >> > (frameBuffer, imageWidth, imageHeight,
-		Vector3(-2.0,-1.0,-1.0),
-		Vector3(4.0,0.0,0.0),
-		Vector3(0.0,2.0,0.0),
-		Vector3(0.0,0.0,0.0),
-		world);
+		numSamples,camera,world,randState);
 	checkCudaErrors(cudaGetLastError());
 	checkCudaErrors(cudaDeviceSynchronize());
 
@@ -167,12 +190,13 @@ int main()
 
 
 	//GPU 메모리 해제
-	freeWorld << <1, 1 >> > (list, world);
+	freeWorld << <1, 1 >> > (list, world,camera);
 	checkCudaErrors(cudaGetLastError());
 	checkCudaErrors(cudaDeviceSynchronize());
 
 	checkCudaErrors(cudaFree(list));
 	checkCudaErrors(cudaFree(world));
+	checkCudaErrors(cudaFree(camera));
 	checkCudaErrors(cudaFree(frameBuffer));
 
 	return 0;
