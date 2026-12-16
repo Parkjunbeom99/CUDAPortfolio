@@ -13,6 +13,7 @@
 #include"Sphere.h"
 #include"Material.h"
 #include"Metal.h"
+#include "Dielectric.h"
 #include"Camera.h"
 
 
@@ -134,19 +135,24 @@ __global__ void createWorld(Hittable** list, Hittable** world, Camera** camera)
 		//중앙 난반사 구체
 		list[1] = new Sphere(
 			Vector3(0.0, 0.0, -1.0), 0.5,
-			new Lambertian(Color(0.7, 0.3, 0.03))
+			new Lambertian(Color(0.1, 0.2, 0.5))
 		);
 
-		//왼쪽 : 금속 구체
+		//오른쪽 : 금속 구체
 		list[2] = new Sphere(
-			Vector3(-1.0, 0.0, -1.0), 0.5,
-			new Metal(Color(0.8, 0.8, 0.8), 0.3)
-		);
-
-		//오른쪽 : 금속
-		list[3] = new Sphere(
 			Vector3(1.0, 0.0, -1.0), 0.5,
 			new Metal(Color(0.8, 0.6, 0.2), 0.0));
+		//왼쪽 : 유리 구체
+
+		list[3] = new Sphere(
+			Vector3(-1.0, 0.0, -1.0), 0.5,
+			new Dielectric(1.5));
+
+		//왼쪽 내부 
+		list[4] = new Sphere(
+			Vector3(-1.0, 0.0, -1.0), -0.45,
+			new Dielectric(1.5));
+
 		*world = new HittableList(list, 4);
 		*camera = new Camera();
 	}
@@ -160,6 +166,7 @@ __global__ void freeWorld(Hittable** list, Hittable** world, Camera** camera)
 		delete list[1];
 		delete list[2];
 		delete list[3];
+		delete list[4];
 
 		delete *world;
 		delete *camera;
@@ -195,7 +202,7 @@ int main()
 
 	//월드 오브젝트 Gpu에 할당
 	Hittable** list;
-	checkCudaErrors(cudaMalloc((void**)&list, 4 * sizeof(Hittable*)));
+	checkCudaErrors(cudaMalloc((void**)&list, 5 * sizeof(Hittable*)));
 	Hittable** world;
 	checkCudaErrors(cudaMalloc((void**)&world, sizeof(Hittable*)));
 	Camera** camera;

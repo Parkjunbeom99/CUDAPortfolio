@@ -28,7 +28,8 @@ public:
 			{
 				hitRecord.t = temp;
 				hitRecord.p = ray.At(hitRecord.t);
-				hitRecord.normal = (hitRecord.p - mCenter) / mRadius;
+				Vector3 outwardNormal= (hitRecord.p - mCenter) / mRadius;
+				hitRecord.SetFaceNormal(ray, outwardNormal);
 				hitRecord.MaterialPtr = mMaterial;
 				return true;
 			}
@@ -39,7 +40,8 @@ public:
 			{
 				hitRecord.t = temp;
 				hitRecord.p = ray.At(hitRecord.t);
-				hitRecord.normal = (hitRecord.p - mCenter) / mRadius;
+				Vector3 outwardNormal = (hitRecord.p - mCenter) / mRadius;
+				hitRecord.SetFaceNormal(ray, outwardNormal);
 				hitRecord.MaterialPtr = mMaterial;
 				return true;
 			}
