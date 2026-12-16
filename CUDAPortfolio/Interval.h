@@ -1,40 +1,41 @@
 #pragma once
 
-#include "Shared.h"
+#include<cuda_runtime.h>
+
 
 
 struct Interval
 {
-	Interval()
-		:Min(+Infinity)
-		,Max(-INFINITY)
+	__host__ Interval()
+		:Min(+DBL_MAX)
+		,Max(-DBL_MAX)
 	{
 
 	}
 
-	Interval(double minimum, double maximum)
+	__host__ __device__ Interval(double minimum, double maximum)
 		:Min(minimum),
 		Max(maximum)
 	{
 
 	}
 
-	double Size() const
+	__host__ __device__ double Size() const
 	{
 		return Max - Min;
 	}
 
-	bool Contains(double value)const
+	__host__ __device__ bool Contains(double value)const
 	{
 		return Min <= value && value <= Max;
 	}
 
-	bool Surrounds(double value)const
+	__host__ __device__ bool Surrounds(double value)const
 	{
 		return Min < value && value < Max;
 	}
 
-	double Clamp(double value)const
+	__host__ __device__ double Clamp(double value)const
 	{
 		if (value < Min)
 		{
@@ -48,14 +49,8 @@ struct Interval
 		return value;
 	}
 
-
-	static const Interval Empty;
-	static const Interval Universe;
-
 	double Min = 0.0;
 	double Max = 0.0;
 
 };
 
-const Interval Interval::Empty(+Infinity, -Infinity);
-const Interval Interval::Universe(-Infinity, +Infinity);

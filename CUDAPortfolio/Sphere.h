@@ -1,64 +1,54 @@
 #pragma once
 
 #include"Hittable.h"
-#include "Shared.h"
-
-#include<cmath>
-#include<iostream>
-#include<memory>
-
 
 class Sphere : public Hittable
 {
-public :
-	Sphere(const Point3& center, double radius, const std::shared_ptr<Material>& material)
-		:mCenter(center),mRadius(std::fmax(0.0, radius)),mMaterial(material)
+public:
+	__device__ Sphere(){}
+	__device__ Sphere(const Point3& center, double radius)
+		:mCenter(center), mRadius(radius)
 	{
 
 	}
 
-	virtual bool Hit(const Ray& r, const Interval& rayT, HitRecord& rec) const override
+	__device__ bool Hit(const Ray& ray, double tMin, double tMax, HitRecord& hitRecord) const override
 	{
-		Vec3 originToCenter = mCenter - r.Origin();
+		Vector3 oc = ray.Origin() - mCenter;
+		double a = Dot(ray.Direction(), ray.Direction());
+		double b = Dot(oc, ray.Direction());
+		double c = Dot(oc, oc) - mRadius * mRadius;
+		double discriminant = b * b - a * c;
 
-		auto a = r.Direction().LengthSquared();
-		auto h = Dot(r.Direction(), originToCenter);
-		auto c = originToCenter.LengthSquared() - mRadius * mRadius;
-
-		auto discriminant = h * h - a * c;
-
-		if (discriminant < 0.0)
+		if (discriminant > 0.0)
 		{
-			return false;
-		}
+			double temp = (-b - sqrt(discriminant)) / a;
 
-		auto squaredRootDiscriminant = std::sqrt(discriminant);
-
-		auto root = (h - squaredRootDiscriminant) / a;
-
-		if (!rayT.Surrounds(root))
-		{
-			root = (h + squaredRootDiscriminant) / a;
-			if (!rayT.Surrounds(root))
+			if (temp < tMax && temp > tMin)
 			{
-				return false; 
+				hitRecord.t = temp;
+				hitRecord.p = ray.At(hitRecord.t);
+				hitRecord.normal = (hitRecord.p - mCenter) / mRadius;
+				return true;
+			}
+
+
+			temp = (-b + sqrt(discriminant)) / a;
+			if (temp < tMax && temp > tMin)
+			{
+				hitRecord.t = temp;
+				hitRecord.p = ray.At(hitRecord.t);
+				hitRecord.normal = (hitRecord.p - mCenter) / mRadius;
+				return true;
 			}
 		}
-		rec.T = root;
-		rec.point = r.At(rec.T);
 
-		Vec3 outwardNormal = (rec.point - mCenter) / mRadius;
-		rec.SetFaceNormal(r, outwardNormal);
-
-		rec.material = mMaterial;
-
-		return true;
+		
+		return false;
 	}
 
-private :
+private:
 	Point3 mCenter;
 	double mRadius;
-	std::shared_ptr<Material> mMaterial;
-
 
 };

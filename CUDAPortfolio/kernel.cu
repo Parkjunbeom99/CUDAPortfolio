@@ -7,6 +7,9 @@
 
 #include"Vector3.h"
 #include"Ray.h"
+#include"Hittable.h"
+#include"HittableList.h"
+#include"Sphere.h"
 
 
 
@@ -35,11 +38,14 @@ __device__ bool HitSphere(const Vec3& center, double radius, const Ray& r)
 }
 
 
-__device__ Color RayColor(const Ray& r)
+__device__ Color RayColor(const Ray& r, Hittable** world)
 {
-	if (HitSphere(Vec3(0.0, 0.0, -1.0), 0.5, r))
+	HitRecord rec; 
+	if ((*world)->Hit(r, 0.0, DBL_MAX, rec))
 	{
-		return Color(1.0, 0.0, 0.0);
+		return 0.5 * Color(rec.normal.X() + 1.0,
+			rec.normal.Y() + 1.0,
+			rec.normal.Z() + 1.0);
 	}
 
 	Vector3 unitDirection = UnitVector(r.Direction());
@@ -48,7 +54,8 @@ __device__ Color RayColor(const Ray& r)
 }
 
 __global__ void render(Vector3* framebuffer, int maxX, int maxY,
-	Vector3 lowerLeftCorner, Vector3 horizontal , Vector3 vertical, Vector3 origin )
+	Vector3 lowerLeftCorner, Vector3 horizontal , Vector3 vertical, Vector3 origin ,
+	Hittable** world)
 {
 	int i = threadIdx.x + blockIdx.x * blockDim.x;
 	int j = threadIdx.y + blockIdx.y * blockDim.y;
@@ -61,7 +68,29 @@ __global__ void render(Vector3* framebuffer, int maxX, int maxY,
 	double v = double(j) / double(maxY);
 
 	Ray r(origin, lowerLeftCorner + u * horizontal + v * vertical);
-	framebuffer[pixelIndex] = RayColor(r);
+	framebuffer[pixelIndex] = RayColor(r, world);
+}
+
+__global__ void createWorld(Hittable** list, Hittable** world)
+{
+	if (threadIdx.x == 0 && blockIdx.x == 0)
+	{
+		list[0] = new Sphere(Vector3(0.0, 0.0, -1.0), 0.5);
+		list[1] = new Sphere(Vector3(0.0, -100.5, -1.0), 100.0);
+		*world = new HittableList(list, 2);
+
+	}
+}
+
+__global__ void freeWorld(Hittable** list, Hittable** world)
+{
+	if (threadIdx.x == 0 && blockIdx.x == 0)
+	{
+		delete list[0];
+		delete list[1];
+
+		delete* world;
+	}
 }
 
 int main()
@@ -83,6 +112,18 @@ int main()
 	Vector3* frameBuffer;
 	checkCudaErrors(cudaMallocManaged((void**)&frameBuffer, frameBufferSize));
 
+
+	//월드 오브젝트 Gpu에 할당
+	Hittable** list;
+	checkCudaErrors(cudaMalloc((void**)&list, 2 * sizeof(Hittable*)));
+	Hittable** world;
+	checkCudaErrors(cudaMalloc((void**)&world, sizeof(Hittable*)));
+
+	createWorld << <1, 1 >> > (list, world);
+	checkCudaErrors(cudaGetLastError());
+	checkCudaErrors(cudaDeviceSynchronize());
+
+
 	clock_t start, stop;
 	start = clock();
 
@@ -92,7 +133,8 @@ int main()
 		Vector3(-2.0,-1.0,-1.0),
 		Vector3(4.0,0.0,0.0),
 		Vector3(0.0,2.0,0.0),
-		Vector3(0.0,0.0,0.0));
+		Vector3(0.0,0.0,0.0),
+		world);
 	checkCudaErrors(cudaGetLastError());
 	checkCudaErrors(cudaDeviceSynchronize());
 
@@ -123,6 +165,14 @@ int main()
 	outfile.close();
 	std::cerr << "\nDone. Saved to output.ppm\n";
 
+
+	//GPU 메모리 해제
+	freeWorld << <1, 1 >> > (list, world);
+	checkCudaErrors(cudaGetLastError());
+	checkCudaErrors(cudaDeviceSynchronize());
+
+	checkCudaErrors(cudaFree(list));
+	checkCudaErrors(cudaFree(world));
 	checkCudaErrors(cudaFree(frameBuffer));
 
 	return 0;

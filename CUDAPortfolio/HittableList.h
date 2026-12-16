@@ -1,53 +1,38 @@
 #pragma once
 
 #include "Hittable.h"
-#include"Shared.h"
-#include<memory>
-#include<vector>
-
-using std::make_shared;
-using std::shared_ptr;
 
 class HittableList : public Hittable
 {
 public:
-	HittableList() = default;
+	__device__ HittableList(){}
 
-	explicit HittableList(const std::shared_ptr <Hittable>& object)
+	__device__ HittableList(Hittable** list, int count)
+		:mList(list), mCount(count)
 	{
-		Add(object);
-	}
-
-	void Add(const std::shared_ptr<Hittable>& object)
-	{
-		mObjects.push_back(object);
-	}
-
-	void Clear()
-	{
-		mObjects.clear();
 
 	}
 
-	virtual bool Hit(const Ray& r, const Interval& rayT, HitRecord& rec)const override
+	__device__ bool Hit(const Ray& ray, double tMin, double tMax, HitRecord& hitRecord) const override
 	{
-		HitRecord temporaryHitRecord;
-		bool bHitAnyThing = false;
-		auto closestSoFar = rayT.Max;
+		HitRecord tempRecord;
+		bool bHitAnything = false;
+		double closestSoFar = tMax;
 
-		for (const auto& object : mObjects)
+		for (int i = 0; i < mCount; i++)
 		{
-			Interval currentRayT(rayT.Min, closestSoFar);
-			if (object->Hit(r, currentRayT, temporaryHitRecord))
+			if (mList[i]->Hit(ray, tMin, closestSoFar, tempRecord))
 			{
-				bHitAnyThing = true;
-				closestSoFar = temporaryHitRecord.T;
-				rec = temporaryHitRecord;
+				bHitAnything = true;
+				closestSoFar = tempRecord.t;
+				hitRecord = tempRecord;
 			}
 		}
-		return bHitAnyThing;
-	}
-private:
-	std::vector<std::shared_ptr<Hittable>>mObjects;
 
+		return bHitAnything;
+	}
+
+private:
+	Hittable** mList;
+	int mCount;
 };
