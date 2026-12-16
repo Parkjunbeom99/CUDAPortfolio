@@ -45,7 +45,7 @@ public:
 		mV = Cross(mW, mU);
 
 		mOrigin = lookfrom;
-		mLowerLeftCorner = mOrigin - halfHeight * mU - halfWidth * mV - mW;
+		mLowerLeftCorner = mOrigin - halfWidth * mU - halfHeight * mV - mW;
 		mHorizontal = 2.0 * halfWidth * mU;
 		mVertical = 2.0 * halfHeight * mV;
 
