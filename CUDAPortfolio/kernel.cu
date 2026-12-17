@@ -105,7 +105,7 @@ __global__ void render(Vector3* framebuffer, int maxX, int maxY,
 	{
 		double u = double(i + curand_uniform(&localRandState)) / double(maxX);
 		double v = double(j + curand_uniform(&localRandState)) / double(maxY);
-		Ray r = (*camera)->GetRay(u, v);
+		Ray r = (*camera)->GetRay(u, v,&localRandState);
 		col += RayColor(r, world, &localRandState);
 	}
 	
@@ -155,14 +155,20 @@ __global__ void createWorld(Hittable** list, Hittable** world, Camera** camera, 
 
 		*world = new HittableList(list, 4);
 
-		//자유 시점의 카메라
+		Vector3 lookfrom(3.0, 3.0, 2.0);
+		Vector3 lookat(0.0, 0.0, -1.0);
+		double distToFocus = (lookfrom - lookat).Length();
+		double aperture = 2.0;
+
+		//피사계 심도 카메라
 		*camera = new Camera(
-			Vector3(-2.0,2.0,1.0),
-			Vector3(0.0,1.0,-1.0),
+			lookfrom,
+			lookat,
 			Vector3(0.0,1.0,0.0),
 			20.0,
-			double(imageWidth)/
-			double(imageHeight)
+			double(imageWidth)/double(imageHeight),
+			aperture,
+			distToFocus
 		);
 	}
 }
