@@ -71,6 +71,14 @@ __device__ Color RayColor(const Ray& r, Hittable** world, curandState* randstate
 	
 }
 
+__global__ void RandInit(curandState* randState)
+{
+	if (threadIdx.x == 0 && blockIdx.x == 0)
+	{
+		curand_init(1984, 0, 0, randState);
+	}
+}
+
 //각 픽셀마다 cuRand 난수 생성기를 초기화하는 커널
 __global__ void renderInit(int maxX, int maxY, curandState* randState)
 {
@@ -122,43 +130,65 @@ __global__ void render(Vector3* framebuffer, int maxX, int maxY,
 
 }
 
-__global__ void createWorld(Hittable** list, Hittable** world, Camera** camera, int imageWidth, int imageHeight)
+#define RND (curand_uniform(&localRandState))
+
+__global__ void createWorld(Hittable** list, Hittable** world, Camera** camera, int imageWidth, int imageHeight, curandState* randState)
 {
 	if (threadIdx.x == 0 && blockIdx.x == 0)
 	{
-		//바닥 Lambertian
+		curandState localRandState = *randState;
+
+		//바닥 거대한 회색 Lambertian 구체 
+
 		list[0] = new Sphere(
-			Vector3(0.0, -100.5, -1.0), 100.0,
-			new Lambertian(Color(0.8, 0.8, 0.0))
+			Vector3(0.0, -1000.0, -1.0), 1000.0,
+			new Lambertian(Color(0.5, 0.5, 0.5))
 		);
 
-		//중앙 난반사 구체
-		list[1] = new Sphere(
-			Vector3(0.0, 0.0, -1.0), 0.5,
-			new Lambertian(Color(0.1, 0.2, 0.5))
-		);
+		int i = 1;
+		for (int a = -11; a < 11; a++)
+		{
+			for (int b = -11; b < 11; b++)
+			{
+				double chooseMat = RND;
+				Vector3 center(a + RND, 0.2, b + RND);
 
-		//오른쪽 : 금속 구체
-		list[2] = new Sphere(
-			Vector3(1.0, 0.0, -1.0), 0.5,
-			new Metal(Color(0.8, 0.6, 0.2), 0.0));
-		//왼쪽 : 유리 구체
+				if (chooseMat < 0.8)
+				{
+					// 80%: Lambertian 
+					list[i++] = new Sphere(
+						center, 0.2,
+						new Lambertian(Color(RND * RND, RND * RND, RND * RND)));
+				}
+				else if (chooseMat < 0.95)
+				{
+					list[i++] = new Sphere(
+						center, 0.2,
+						new Metal(
+							Color(0.5 * (1.0 + RND), 0.5 * (1.0 + RND), 0.5 * (1.0 + RND)),
+							0.5 * RND));
+				}
+				else
+				{
+					// 5%: Dielectric (유리)
+					list[i++] = new Sphere(center, 0.2, new Dielectric(1.5));
+				}
 
-		list[3] = new Sphere(
-			Vector3(-1.0, 0.0, -1.0), 0.5,
-			new Dielectric(1.5));
+			}
+		}
 
-		//왼쪽 내부 
-		list[4] = new Sphere(
-			Vector3(-1.0, 0.0, -1.0), -0.45,
-			new Dielectric(1.5));
+		list[i++] = new Sphere(Vector3(0.0, 1.0, 0.0), 1.0, new Dielectric(1.5));
+		list[i++] = new Sphere(Vector3(-4.0, 1.0, 0.0), 1.0, new Lambertian(Color(0.4, 0.2, 0.1)));
+		list[i++] = new Sphere(Vector3(4.0, 1.0, 0.0), 1.0, new Metal(Color(0.7, 0.6, 0.5), 0.0));
 
-		*world = new HittableList(list, 4);
+		*randState = localRandState;
+		*world = new HittableList(list, 22 * 22 + 1 + 3);
 
-		Vector3 lookfrom(3.0, 3.0, 2.0);
-		Vector3 lookat(0.0, 0.0, -1.0);
-		double distToFocus = (lookfrom - lookat).Length();
-		double aperture = 2.0;
+		// 카메라: (13,2,3)에서 원점을 바라봄, 얕은 피사계 심도
+		Vector3 lookfrom(13.0, 2.0, 3.0);
+		Vector3 lookat(0.0, 0.0, 0.0);
+		double distToFocus = 10.0;
+		double aperture = 0.1;
 
 		//피사계 심도 카메라
 		*camera = new Camera(
@@ -172,6 +202,8 @@ __global__ void createWorld(Hittable** list, Hittable** world, Camera** camera, 
 		);
 	}
 }
+
+#undef RND
 
 __global__ void freeWorld(Hittable** list, Hittable** world, Camera** camera)
 {
@@ -214,16 +246,27 @@ int main()
 	curandState* randState;
 	checkCudaErrors(cudaMalloc((void**)&randState, numPixels * sizeof(curandState)));
 
+	//월드용 randState
+	curandState* randState2;
+	checkCudaErrors(cudaMalloc((void**)&randState2, numPixels * sizeof(curandState)));
+
+	RandInit << <1, 1 >> > (randState2);
+	checkCudaErrors(cudaGetLastError());
+	checkCudaErrors(cudaDeviceSynchronize());
 
 	//월드 오브젝트 Gpu에 할당
+	int numHittables = 22 * 22 + 1 + 3;
+
 	Hittable** list;
-	checkCudaErrors(cudaMalloc((void**)&list, 5 * sizeof(Hittable*)));
+	checkCudaErrors(cudaMalloc((void**)&list, numHittables * sizeof(Hittable*)));
+
+
 	Hittable** world;
 	checkCudaErrors(cudaMalloc((void**)&world, sizeof(Hittable*)));
 	Camera** camera;
 	checkCudaErrors(cudaMalloc((void**)&camera, sizeof(Camera*)));
 
-	createWorld << <1, 1 >> > (list, world, camera, imageWidth,imageHeight);
+	createWorld << <1, 1 >> > (list, world, camera, imageWidth,imageHeight,randState2);
 	checkCudaErrors(cudaGetLastError());
 	checkCudaErrors(cudaDeviceSynchronize());
 
